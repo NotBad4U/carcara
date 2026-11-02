@@ -4,7 +4,7 @@ use carcara::{
     parser,
 };
 use clap::{Args, Parser, Subcommand, ValueEnum};
-use std::error::Error;
+use std::{error::Error, num::NonZeroUsize, path::PathBuf};
 
 const VERSION_STRING: &str = carcara_macros::version_string!();
 
@@ -411,6 +411,19 @@ pub struct TranslateCommandOptions {
     /// The output is bigger and slower to check; for comparison and debugging.
     #[clap(long)]
     pub no_sharing: bool,
+
+    /// When translating into Lambdapi, write the proof into this directory as a
+    /// Lambdapi package instead of printing it: `definitions.lp`, one
+    /// `segment-i-j.lp` per `--segment-size` steps with an `axioms-i-j.lp`
+    /// restating them without proofs, and a `Makefile` that checks every segment
+    /// in its own process (`make -j N`). The directory must not exist or be empty.
+    #[clap(short = 'o', long)]
+    pub output_dir: Option<PathBuf>,
+
+    /// With `--output-dir`, the number of proof steps in a segment. The problem's
+    /// assertions are not counted. Without it, the whole proof is one segment.
+    #[clap(short = 'n', long, requires = "output_dir")]
+    pub segment_size: Option<NonZeroUsize>,
 
     #[clap(flatten)]
     pub input: Input,

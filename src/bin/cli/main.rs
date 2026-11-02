@@ -17,7 +17,8 @@ use path_args::{get_instances_from_paths, infer_problem_path};
 use std::{
     fs::File,
     io::{self, IsTerminal, Read, Write},
-    path::PathBuf,
+    num::NonZeroUsize,
+    path::{Path, PathBuf},
     sync::atomic,
 };
 
@@ -365,19 +366,25 @@ fn translate_command(options: TranslateCommandOptions) -> CliResult<()> {
                 ..Default::default()
             },
             options.escape,
+            options
+                .output_dir
+                .as_deref()
+                .map(|dir| (dir, options.segment_size)),
         ),
     }
 }
 
-/// Elaborate the proof and print its Lambdapi translation on stdout. The
-/// generated module `require open`s exactly the `alethe-lp` modules the
-/// problem's `(set-logic …)` and the proof's own steps call for.
+/// Elaborate the proof and print its Lambdapi translation on stdout, or write it
+/// as a segmented package into `output` (a directory and a segment size). The
+/// generated modules `require open` exactly the `alethe-lp` modules the problem's
+/// `(set-logic …)` and the proof's own steps call for.
 fn translate_2_lambdapi_command(
     problem: &ast::Problem,
     proof: &Proof,
     mut pool: ast::pool::PrimitivePool,
     config: translation::lambdapi::Config,
     escape: bool,
+    output: Option<(&Path, Option<NonZeroUsize>)>,
 ) -> CliResult<()> {
     use carcara::translation::lambdapi::syntax::printer::PrettyPrint;
 
@@ -399,6 +406,10 @@ fn translate_2_lambdapi_command(
     )
     .map_err(|e| CliError::Translation(format!("Lambdapi translation failed: {e}")))?;
 
+    if let Some((dir, segment_size)) = output {
+        return write_lambdapi_package(dir, segment_size, lambdapi_proof, escape);
+    }
+
     let mut out = std::io::BufWriter::new(std::io::stdout());
     lambdapi_proof
         .render_with(&mut out, escape)
@@ -407,6 +418,87 @@ fn translate_2_lambdapi_command(
         .map_err(|e| CliError::Translation(format!("cannot flush the Lambdapi proof: {e}")))?;
 
     Ok(())
+}
+
+/// Write `proof` into `dir` as the package of `translation::lambdapi::segment`,
+/// with the `lambdapi.pkg` and `Makefile` of `alethe-lp/proof-template`. The
+/// package is named after the directory.
+fn write_lambdapi_package(
+    dir: &Path,
+    segment_size: Option<NonZeroUsize>,
+    proof: translation::lambdapi::syntax::ProofFile,
+    escape: bool,
+) -> CliResult<()> {
+    use carcara::translation::lambdapi::{segment, syntax::printer::PrettyPrint};
+
+    let io_error = |e: io::Error| {
+        CliError::Translation(format!(
+            "cannot write the Lambdapi package {}: {e}",
+            dir.display()
+        ))
+    };
+    // Never overwrite: stale segments of an earlier, longer proof would still be
+    // checked by the Makefile.
+    if dir.exists() && std::fs::read_dir(dir).map_err(io_error)?.next().is_some() {
+        return Err(CliError::Translation(format!(
+            "{} is not empty; remove it or choose another --output-dir",
+            dir.display()
+        )));
+    }
+    std::fs::create_dir_all(dir).map_err(io_error)?;
+    let package = lambdapi_package_name(&dir.canonicalize().map_err(io_error)?);
+
+    let split = segment::split(
+        proof,
+        &package,
+        segment_size.map_or(usize::MAX, NonZeroUsize::get),
+    );
+
+    let pkg = include_str!("../../../alethe-lp/proof-template/lambdapi.pkg");
+    std::fs::write(dir.join("lambdapi.pkg"), pkg.replace("{{proof}}", &package))
+        .map_err(io_error)?;
+    let makefile = include_str!("../../../alethe-lp/proof-template/Makefile");
+    std::fs::write(dir.join("Makefile"), makefile).map_err(io_error)?;
+
+    let write = |module: &str, file: &translation::lambdapi::syntax::ProofFile| {
+        let mut out =
+            io::BufWriter::new(File::create(dir.join(format!("{module}.lp"))).map_err(io_error)?);
+        file.render_with(&mut out, escape).map_err(io_error)?;
+        out.flush().map_err(io_error)
+    };
+    write("definitions", &split.definitions)?;
+    for segment in &split.segments {
+        write(&segment.axioms_module(), &segment.axioms)?;
+        write(&segment.proof_module(), &segment.proof)?;
+    }
+    log::info!(
+        "wrote {} segments into {}",
+        split.segments.len(),
+        dir.display()
+    );
+    Ok(())
+}
+
+/// A Lambdapi package name for the directory `dir`: its name, with every
+/// character an identifier cannot hold replaced by `_`.
+fn lambdapi_package_name(dir: &Path) -> String {
+    let name: String = dir
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default()
+        .chars()
+        .map(|c| {
+            if c.is_alphanumeric() || c == '_' {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
+    match name.chars().next() {
+        Some(c) if !c.is_ascii_digit() => name,
+        _ => format!("proof_{name}"),
+    }
 }
 
 fn translate_2_eunoia_command(

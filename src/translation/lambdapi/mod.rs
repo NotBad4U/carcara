@@ -19,6 +19,7 @@ use std::{
 pub mod goal;
 pub mod library;
 pub mod logic;
+pub mod segment;
 #[macro_use]
 pub mod syntax;
 
