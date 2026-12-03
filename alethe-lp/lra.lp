@@ -783,6 +783,25 @@ rule qnonzero (cl (Z0 ‚ _)) ↪ false
 with qnonzero (cl (Zpos _ ‚ _)) ↪ true
 with qnonzero (cl (Zneg _ ‚ _)) ↪ true;
 
+// The sign tests are comparisons with 0.
+opaque symbol qpos_isGt (q : τ rat) : π (qpos q = isGt (q 𝕢≐ 0⫽1)) ≔
+begin
+  induction; induction; induction
+  { assume d; reflexivity } { assume p d; reflexivity } { assume p d; reflexivity }
+end;
+
+opaque symbol qnonneg_isLt (q : τ rat) : π (qnonneg q = not (isLt (q 𝕢≐ 0⫽1))) ≔
+begin
+  induction; induction; induction
+  { assume d; reflexivity } { assume p d; reflexivity } { assume p d; reflexivity }
+end;
+
+opaque symbol qnonzero_isEq (q : τ rat) : π (qnonzero q = not (isEq (q 𝕢≐ 0⫽1))) ≔
+begin
+  induction; induction; induction
+  { assume d; reflexivity } { assume p d; reflexivity } { assume p d; reflexivity }
+end;
+
 opaque symbol lit_pos_q q : π (istrue (qpos q)) → π (zero <ᵣ lit q) ≔
 begin
   induction; induction; induction
@@ -797,6 +816,42 @@ begin
   { assume d h; rewrite lit_zero d; refine le_reflexive zero }
   { assume p d h; refine lt_imp_le zero (lit (Zpos p / d)) (lit_pos (Zpos p) d ⊤ᵢ) }
   { assume p d h; refine ⊥ₑ h }
+end;
+
+// A non-negative (positive) rational is a non-negative (positive) real.
+opaque symbol lit_nonneg (q : τ rat) : π (0⫽1 𝕢≤ q) → π (zero ≤ᵣ lit q) ≔
+begin
+  induction; induction; induction
+  { assume d h; rewrite lit_zero d; refine le_reflexive zero }
+  { assume p d h; refine lt_imp_le zero (lit (Zpos p / d)) (lit_pos (Zpos p) d ⊤ᵢ) }
+  { assume p d h; refine ⊥ₑ h }
+end;
+
+opaque symbol lit_pos_lt (q : τ rat) : π (0⫽1 𝕢< q) → π (zero <ᵣ lit q) ≔
+begin
+  induction; induction; induction
+  { assume d h; refine ⊥ₑ h }
+  { assume p d h; refine lit_pos (Zpos p) d ⊤ᵢ }
+  { assume p d h; refine ⊥ₑ h }
+end;
+
+// lit is monotone.
+opaque symbol lit_le (x y : τ rat) : π (x 𝕢≤ y) → π (lit x ≤ᵣ lit y) ≔
+begin
+  assume x y h;
+  rewrite left 𝕢+_sub_cancel x y;
+  rewrite lit_add x (y 𝕢- x);
+  rewrite left .[X in X ≤ᵣ _] add_zero_r (lit x);
+  refine add_monotone (lit x) zero (lit (y 𝕢- x)) (lit_nonneg (y 𝕢- x) (𝕢≤_sub_nonneg x y h))
+end;
+
+opaque symbol lit_lt (x y : τ rat) : π (x 𝕢< y) → π (lit x <ᵣ lit y) ≔
+begin
+  assume x y h hle;
+  refine lit_pos_lt (y 𝕢- x) (𝕢<_sub_pos x y h) _;
+  refine add_le_cancel_l (lit x) (lit (y 𝕢- x)) zero _;
+  rewrite add_zero_r (lit x); rewrite left lit_add x (y 𝕢- x);
+  rewrite 𝕢+_sub_cancel x y; refine hle
 end;
 
 opaque symbol lit_nonzero_q q : π (istrue (qnonzero q)) → π (lit q ≠ zero) ≔
@@ -1117,6 +1172,12 @@ symbol qabs : ℚ → ℚ;
 rule qabs (cl (Z0 ‚ $d)) ↪ cl (Z0 ‚ $d)
 with qabs (cl (Zpos $p ‚ $d)) ↪ cl (Zpos $p ‚ $d)
 with qabs (cl (Zneg $p ‚ $d)) ↪ cl (Zpos $p ‚ $d);
+
+opaque symbol qabs_nonneg (q : τ rat) : π (0⫽1 𝕢≤ qabs q) ≔
+begin
+  induction; induction; induction
+  { assume d; refine ⊤ᵢ } { assume p d; refine ⊤ᵢ } { assume p d; refine ⊤ᵢ }
+end;
 
 symbol rcoef : ℚ → RCmp → ℚ;
 rule rcoef $c RCeq ↪ $c

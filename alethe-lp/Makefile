@@ -1,21 +1,42 @@
-# Explicit rather than recursive: generated proofs live in proofs/ (see
-# scripts/translate-benchmarks.sh) and must not be swept into the build.
-SRC := $(wildcard *.lp rare/*.lp)
-OBJ := $(SRC:%.lp=%.lpo)
+MAKEFLAGS += -r -k -j$(shell nproc)
 
-default: $(OBJ)
+LPO_MK := lpo.mk
 
-# One lambdapi invocation per module: `lambdapi check -c` compiles the
-# dependencies on demand, and checking every file in a single process trips
-# the .lpo loader on modules that carry string literals (see Tactic.lp).
+# Generated proofs live in proofs/ (see scripts/translate-benchmarks.sh) and
+# must not be swept into the library build.
+EXCLUDE := _opam proofs proof-template
+EXCEPT := $(EXCLUDE:%=! -path './%/*')
+
+LP := $(patsubst ./%,%,$(shell find . -name '*.lp' $(EXCEPT) -print))
+LPO := $(LP:%=%o)
+
+.PHONY: default
+default: $(LPO)
+
+LP_OPTIONS = -c -v 0
+
 %.lpo: %.lp
-	lambdapi check -c -v 0 -w $<
+	@echo lambdapi check $< ...
+	@lambdapi check $(LP_OPTIONS) $<
 
+include $(LPO_MK)
+
+$(LPO_MK): $(LP)
+	@echo create/update $@ ...
+	@lambdapi depend $(LP) > $@
+
+.PHONY: clean
 clean:
-	rm -f *.lpo rare/*.lpo
+	-find . -name '*.lpo' $(EXCEPT) -delete
+	-rm $(LPO_MK)
 
-install: $(OBJ)
-	lambdapi install lambdapi.pkg $(SRC) $(OBJ)
 
-uninstall:
-	lambdapi uninstall lambdapi.pkg
+.PHONY: install
+install: lambdapi.pkg $(LP) $(LPO)
+	@echo lambdapi install ...
+	@lambdapi install lambdapi.pkg $(LP) $(LPO)
+
+.PHONY: uninstall
+uninstall: lambdapi.pkg
+	@echo lambdapi uninstall ...
+	@lambdapi uninstall lambdapi.pkg

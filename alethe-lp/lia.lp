@@ -1304,3 +1304,9 @@ begin
   assume n m;
   refine Zla_generic (Stdlib.Z.1 ⸬ Stdlib.Z.1 ⸬ □) ((¬ (n ≤ m)) ⸬ (n ≤ m) ⸬ □) ⊤ᵢ
 end;
+
+debug +ts;
+
+compute _2 < _3;
+
+compute _2 < _3;
