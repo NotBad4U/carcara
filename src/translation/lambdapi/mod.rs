@@ -511,7 +511,10 @@ fn translate_subproof<'a>(
     let subproof_have_wrapper = if rule == "bind" {
         let mut proof = vec![];
 
-        let last_step_id = unwrap_match!(commands.get(commands.len() - 2), Some(ProofCommand::Step(AstProofStep{id, ..})) => normalize_name(id));
+        // The command before the closing step is a step or, when binders are
+        // nested, the subproof of the inner binder: `id` is then the one of
+        // its closing step.
+        let last_step_id = normalize_name(commands[commands.len() - 2].id());
 
         let bind_lemma = match subproof.clause().first().expect("clause is empty").deref() {
             AletheTerm::Op(Operator::Equals, args)
@@ -1125,6 +1128,86 @@ mod tests_translation {
                 .iter()
                 .any(|c| matches!(c, Command::Symbol(_, name, _, _, None) if name == "h1")),
             "a non-refutation had its assumption discharged: {content:?}"
+        );
+    }
+
+    /// The statement and the script of the proved symbol `name`.
+    fn proved<'a>(content: &'a [Command], name: &str) -> (&'a Term, &'a Vec<ProofStep>) {
+        content
+            .iter()
+            .find_map(|c| match c {
+                Command::Symbol(_, n, _, statement, Some(Proof(steps))) if n == name => {
+                    Some((statement, steps))
+                }
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("{name} was not translated to a proved symbol"))
+    }
+
+    /// With nested binders, the command before the step that closes a `bind`
+    /// subproof is the subproof of the inner binder, not a step. Reading it as
+    /// a step panicked; the outer `bind` is closed with the conclusion of the
+    /// inner one.
+    #[test]
+    fn a_bind_over_a_nested_bind_is_translated() {
+        let content = content_of(
+            "(set-logic UF)
+             (declare-sort U 0)
+             (declare-fun p (U U) Bool)",
+            "(anchor :step t1 :args ((x U) (:= (x U) x)))
+             (anchor :step t1.t1 :args ((y U) (:= (y U) y)))
+             (step t1.t1.t1 (cl (= (p x y) (p x y))) :rule refl)
+             (step t1.t1 (cl (= (forall ((y U)) (p x y)) (forall ((y U)) (p x y)))) :rule bind)
+             (step t1 (cl (= (forall ((x U)) (forall ((y U)) (p x y)))
+                             (forall ((x U)) (forall ((y U)) (p x y))))) :rule bind)",
+        );
+        let (_, script) = proved(&content, "t1");
+        assert_eq!(
+            script.last(),
+            Some(&ProofStep::Apply(
+                terms![Term::from("π̇ₗ"), Term::from("t1_t1")],
+                SubProofs(None)
+            )),
+            "the outer bind is not closed with the inner one: {script:?}"
+        );
+    }
+
+    /// The substitution of an anchor replaces the free occurrences of its
+    /// variables only, also under a quantifier that binds several variables.
+    /// With `(forall ((x U) (y U)) (p x y))`, the conclusion of a `sko_forall`
+    /// step was restated in its script with the Skolem terms under the binders,
+    /// so the script proved another formula and its `rewrite` found no subterm.
+    /// Sharing hides it when the quantified formula is closed, hence
+    /// `no_sharing`.
+    #[test]
+    fn an_anchor_substitution_stops_at_every_bound_variable() {
+        let skx = "(choice ((x U)) (not (forall ((y U)) (p x y))))";
+        let sky = format!("(choice ((y U)) (not (p {skx} y)))");
+        let content = translate(
+            "(set-logic UF)
+             (declare-sort U 0)
+             (declare-fun p (U U) Bool)",
+            &format!(
+                "(anchor :step t1 :args ((:= (x U) {skx}) (:= (y U) {sky})))
+                 (step t1.t1 (cl (= (p x y) (p {skx} {sky}))) :rule refl)
+                 (step t1 (cl (= (forall ((x U) (y U)) (p x y)) (p {skx} {sky})))
+                  :rule sko_forall)"
+            ),
+            Config { no_sharing: true, ..Config::default() },
+        )
+        .expect("translation failed")
+        .content;
+        let (statement, script) = proved(&content, "t1");
+        let restated = script
+            .iter()
+            .find_map(|s| match s {
+                ProofStep::Have(name, t, _) if name == "t1" => Some(t),
+                _ => None,
+            })
+            .expect("the script does not restate the conclusion of t1");
+        assert_eq!(
+            restated, statement,
+            "the conclusion of t1 changed under the substitution of its anchor"
         );
     }
 }

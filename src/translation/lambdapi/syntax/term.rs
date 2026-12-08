@@ -378,16 +378,17 @@ impl VisitorArgs for LTerm {
                 &mapping
                     .iter()
                     .copied()
-                    .filter(|((id, _ ), _)| bs.0.iter().any(|SortedTerm(bind_name, _)| matches!(bind_name.borrow(), Term::TermId(x) if x != id )))  // Keep the mapping if the bound variable name doesn't match the mapping id
+                    .filter(|((id, _ ), _)| bs.0.iter().all(|SortedTerm(bind_name, _)| matches!(bind_name.borrow(), Term::TermId(x) if x != id )))  // Keep the mapping if no bound variable has the mapping id
 
                     .collect_vec()
             ),
-            // Quantifiers (∃ and ∀) bind variables - similar filtering logic as Choice
+            // Quantifiers (∃ and ∀) bind variables - similar filtering logic as Choice.
+            // A quantifier can bind several variables: none of them is substituted.
             LTerm::Exist(Bindings(bs), t) | LTerm::Forall(Bindings(bs), t) => t.visit(
                 &mapping
                     .iter()
                     .copied()
-                    .filter(|((id, _), _)| bs.iter().any(|SortedTerm(bind_name, _)| matches!(bind_name.borrow(), Term::TermId(x) if x != id )))
+                    .filter(|((id, _), _)| bs.iter().all(|SortedTerm(bind_name, _)| matches!(bind_name.borrow(), Term::TermId(x) if x != id )))
                     .collect_vec()
             ),
             LTerm::Implies(t1, t2) | LTerm::Iff(t1, t2) | LTerm::Eq(t1, t2) => {
