@@ -1171,6 +1171,45 @@ mod tests_translation {
             "the outer bind is not closed with the inner one: {script:?}"
         );
     }
+
+    /// The substitution of an anchor replaces the free occurrences of its
+    /// variables only, also under a quantifier that binds several variables.
+    /// With `(forall ((x U) (y U)) (p x y))`, the conclusion of a `sko_forall`
+    /// step was restated in its script with the Skolem terms under the binders,
+    /// so the script proved another formula and its `rewrite` found no subterm.
+    /// Sharing hides it when the quantified formula is closed, hence
+    /// `no_sharing`.
+    #[test]
+    fn an_anchor_substitution_stops_at_every_bound_variable() {
+        let skx = "(choice ((x U)) (not (forall ((y U)) (p x y))))";
+        let sky = format!("(choice ((y U)) (not (p {skx} y)))");
+        let content = translate(
+            "(set-logic UF)
+             (declare-sort U 0)
+             (declare-fun p (U U) Bool)",
+            &format!(
+                "(anchor :step t1 :args ((:= (x U) {skx}) (:= (y U) {sky})))
+                 (step t1.t1 (cl (= (p x y) (p {skx} {sky}))) :rule refl)
+                 (step t1 (cl (= (forall ((x U) (y U)) (p x y)) (p {skx} {sky})))
+                  :rule sko_forall)"
+            ),
+            Config { no_sharing: true, ..Config::default() },
+        )
+        .expect("translation failed")
+        .content;
+        let (statement, script) = proved(&content, "t1");
+        let restated = script
+            .iter()
+            .find_map(|s| match s {
+                ProofStep::Have(name, t, _) if name == "t1" => Some(t),
+                _ => None,
+            })
+            .expect("the script does not restate the conclusion of t1");
+        assert_eq!(
+            restated, statement,
+            "the conclusion of t1 changed under the substitution of its anchor"
+        );
+    }
 }
 
 /// Report how the declared logic compares with what the proof actually used.
