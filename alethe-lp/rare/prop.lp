@@ -297,7 +297,7 @@ symbol bool_eval_rules ≔
     ⸬ (#rewrite (ite_simplify1 o)) ⸬ (#rewrite (ite_simplify2 o))
     ⸬ □;
 
-symbol bool_eval ≔ #repeat (applyAny bool_eval_rules) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
+symbol bool_eval ≔ (#repeat (applyAny bool_eval_rules)) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
 
 /* ------------------------------------------------------------------------
    cvc5 RARE Boolean rewrites (theory/booleans/rewrites)

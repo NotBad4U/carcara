@@ -853,7 +853,7 @@ symbol all_equiv_simplify ≔
     (#rewrite equiv_simplify1) ⸬ (#rewrite equiv_simplify2) ⸬ (#rewrite equiv_simplify3)
     ⸬ (#rewrite equiv_simplify4) ⸬(#rewrite equiv_simplify5) ⸬ (#rewrite equiv_simplify6) ⸬ (#rewrite equiv_simplify7) ⸬  (#rewrite equiv_simplify8) ⸬  □;
 
-symbol equiv_simplify ≔ #repeat (applyAny all_equiv_simplify) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
+symbol equiv_simplify ≔ (#repeat (applyAny all_equiv_simplify)) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
 
 
 // Rule 69: not_simplify
@@ -895,7 +895,7 @@ end;
 
 symbol all_not_simplify ≔ (#rewrite not_simplify1) ⸬ (#rewrite not_simplify2) ⸬ (#rewrite not_simplify3) ⸬ □;
 
-symbol not_simplify ≔ #repeat (applyAny all_not_simplify) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
+symbol not_simplify ≔ (#repeat (applyAny all_not_simplify)) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
 
 private symbol not_simplify_test : π ((¬ ¬ ¬ ¬ ¬ ¬ ⊤) = (¬ ⊥)) ≔ begin
 eval not_simplify;
@@ -1019,7 +1019,7 @@ symbol all_implies_simplify ≔
     (#rewrite implies_simplify1) ⸬ (#rewrite implies_simplify2) ⸬ (#rewrite implies_simplify3)
     ⸬ (#rewrite implies_simplify4) ⸬(#rewrite implies_simplify5) ⸬ (#rewrite implies_simplify6) ⸬ (#rewrite implies_simplify7) ⸬  (#rewrite implies_simplify8) ⸬  □;
 
-symbol implies_simplify ≔ #repeat (applyAny all_implies_simplify) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
+symbol implies_simplify ≔ (#repeat (applyAny all_implies_simplify)) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
 
 
 
@@ -1258,7 +1258,7 @@ symbol all_ite_simplify a ≔
     ⸬  (#rewrite ite_simplify12)
     ⸬ □;
 
-symbol ite_simplify [a] ≔ #repeat (applyAny (all_ite_simplify a)) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
+symbol ite_simplify [a] ≔ (#repeat (applyAny (all_ite_simplify a))) and #try (#reflexivity #orelse (#apply ⊤ᵢ));
 
 // Rule 73: ac_simp
 symbol ac_simp_and ≔ #repeat (#rewrite_gen "" " " ∧_assoc) and #repeat (#rewrite ∧_idem) and #reflexivity;
