@@ -466,7 +466,7 @@ pub fn translate_simplify_step(rule: &str) -> Option<Proof> {
 fn translate_equiv_simplify() -> Proof {
     Proof(lambdapi! {
         apply "∨ᵢ₁";
-        simplify;
+        try [ simplify; ];
         eval "equiv_simplify";
     })
 }
@@ -474,7 +474,7 @@ fn translate_equiv_simplify() -> Proof {
 fn translate_not_simplify() -> Proof {
     Proof(lambdapi! {
         apply "∨ᵢ₁";
-        simplify;
+        try [ simplify; ];
         eval "not_simplify";
     })
 }
@@ -482,7 +482,7 @@ fn translate_not_simplify() -> Proof {
 fn translate_implies_simplify() -> Proof {
     Proof(lambdapi! {
         apply "∨ᵢ₁";
-        simplify;
+        try [ simplify; ];
         eval "implies_simplify";
     })
 }
@@ -490,7 +490,7 @@ fn translate_implies_simplify() -> Proof {
 fn translate_ite_simplify() -> Proof {
     Proof(lambdapi! {
         apply "∨ᵢ₁";
-        simplify;
+        try [ simplify; ];
         eval "ite_simplify";
     })
 }
