@@ -610,7 +610,7 @@ where
                 }
             }
             ProofCommand::Subproof(Subproof { commands, args, .. }) => {
-                let (_id, clause, subproof) = translate_subproof(
+                let (_id, clause, mut subproof) = translate_subproof(
                     ctx,
                     proof_iter,
                     commands.as_slice(),
@@ -636,18 +636,23 @@ where
                     // We only do this for proof that use the `subproof` rule because `bind` and `sko_forall` for example
                     // creates temporary free variable in their context making the split of steps into `symbol` instead of `have` impossible.
                     // Lambdapi seems to be very slow on proof that have a large context.
-                    let res = subproof.into_iter().map(|s| unwrap_match!(s, ProofStep::Have(id, r#type, proof) =>  f(id, r#type, Some(proof)))).collect_vec();
-                    proof_steps.extend(res);
-
+                    // The assumptions of the subproof become arguments of these symbols.
                     let discharge = unwrap_match!(commands.last(), Some(ProofCommand::Step(AstProofStep{id: _, clause:_, rule:_, premises:_, args:_, discharge})) => discharge);
 
-                    let premises_discharge = get_premises_clause(proof_iter, discharge);
+                    let assumes = get_premises_clause(proof_iter, discharge)
+                        .into_iter()
+                        .map(|(id, _)| id)
+                        .collect_vec();
 
-                    let mut script = std::iter::repeat_n(
-                        ProofStep::Apply(Term::TermId("∨ᵢ₂".to_owned()), SubProofs(None)),
-                        premises_discharge.len(),
-                    )
-                    .collect_vec();
+                    let mut script = assumes
+                        .iter()
+                        .flat_map(|id| {
+                            [
+                                ProofStep::Apply("subproof_discharge".into(), SubProofs(None)),
+                                ProofStep::Assume(vec![id.clone()]),
+                            ]
+                        })
+                        .collect_vec();
 
                     let (psy_id, trailing_false_on_last_step) = unwrap_match!(commands.get(commands.len() - 2), Some(ProofCommand::Step(AstProofStep{id, clause, ..})) => {
                         (normalize_name(id), clause.iter().last().is_some_and(|t| t.is_bool_false()))
@@ -689,6 +694,10 @@ where
                             SubProofs(None),
                         ));
                     }
+
+                    goal::discharge_local(&mut subproof, &mut script, &assumes);
+                    let steps = subproof.into_iter().map(|s| unwrap_match!(s, ProofStep::Have(id, r#type, proof) => f(id, r#type, Some(proof))));
+                    proof_steps.extend(steps);
 
                     proof_steps.push(f(
                         normalize_name(id),
@@ -951,6 +960,51 @@ mod tests_translation {
             Term::Alethe(LTerm::ClassicProof(Box::new(Term::from("p")))),
             "expected `π p`, got {statement:?}"
         );
+    }
+
+    /// The steps of a subproof take its assumption as an argument: it is not admitted.
+    #[test]
+    fn a_subproof_assumption_is_discharged_not_admitted() {
+        let content = content_of(
+            "(set-logic QF_UF)
+             (declare-sort U 0)
+             (declare-fun a () U)
+             (declare-fun b () U)",
+            "(anchor :step t1)
+             (assume t1.a0 (= a b))
+             (step t1.t1 (cl (= b a)) :rule symm :premises (t1.a0))
+             (step t1 (cl (not (= a b)) (= b a)) :rule subproof :discharge (t1.a0))",
+        );
+        let names = content.iter().filter_map(Command::id).collect_vec();
+        assert!(!names.contains(&"t1_a0".to_owned()), "{names:?}");
+        assert!(
+            content.iter().any(
+                |c| matches!(c, Command::Symbol(_, name, _, Term::Function(_), _) if name == "t1_t1")
+            ),
+            "t1_t1 does not take the assumption: {content:?}"
+        );
+        assert!(!format!("{content:?}").contains("Admit"), "{content:?}");
+    }
+
+    /// The same under a `bind`, where the steps are local `have`s and not symbols.
+    #[test]
+    fn a_subproof_assumption_is_discharged_under_a_binder() {
+        let content = content_of(
+            "(set-logic UF)
+             (declare-sort U 0)
+             (declare-fun a () U)
+             (declare-fun p (U) Bool)",
+            "(anchor :step t1 :args ((x U) (:= (x U) x)))
+             (anchor :step t1.t1)
+             (assume t1.t1.a0 (= x a))
+             (step t1.t1.t1 (cl (= a x)) :rule symm :premises (t1.t1.a0))
+             (step t1.t1 (cl (not (= x a)) (= a x)) :rule subproof :discharge (t1.t1.a0))
+             (step t1.t2 (cl (= (p x) (p x))) :rule refl)
+             (step t1 (cl (= (forall ((x U)) (p x)) (forall ((x U)) (p x)))) :rule bind)",
+        );
+        let content = format!("{content:?}");
+        assert!(content.contains("subproof_discharge"), "{content}");
+        assert!(!content.contains("Admit"), "{content}");
     }
 
     fn globals(problem: &crate::ast::Problem, pool: &mut PrimitivePool) -> HashSet<Rc<AletheTerm>> {
