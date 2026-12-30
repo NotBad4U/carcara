@@ -26,8 +26,8 @@ const HYP: &str = "hGoal";
 /// The `assume` the final theorem discharges: the last top-level one, which is the
 /// problem's last `assert`.
 ///
-/// Only depth 0 is scanned. A subproof-local assume (`t1.a0`) is already discharged
-/// by the `have` block that introduces it, and is not an assertion of the problem.
+/// Only depth 0 is scanned. A subproof-local assume (`t1.a0`) is not an assertion of
+/// the problem: `discharge_local` discharges it.
 pub fn discharged_assume(proof: &ProofElaborated) -> Option<(String, Rc<AletheTerm>)> {
     proof.commands.iter().rev().find_map(|c| match c {
         ProofCommand::Assume { id, term } => Some((normalize_name(id), term.clone())),
@@ -44,6 +44,16 @@ pub fn ends_in_empty_clause(proof: &ProofElaborated) -> bool {
     }
 }
 
+/// A hypothesis that the steps depending on it take as an argument.
+struct Hyp<'a> {
+    /// The Alethe `assume` it stands for.
+    assume_id: &'a str,
+    /// The name it is bound to in these steps.
+    name: &'a str,
+    /// The steps that depend on it, and `assume_id`.
+    tainted: HashSet<String>,
+}
+
 /// The names that have to carry the hypothesis, computed over the emitted commands
 /// rather than over the Alethe premises.
 ///
@@ -52,15 +62,15 @@ pub fn ends_in_empty_clause(proof: &ProofElaborated) -> bool {
 /// premise, and the resolution chains in `rules/core.rs` do. Commands are emitted in
 /// dependency order -- a symbol can only mention symbols already declared -- so one
 /// forward pass reaches the fixpoint.
-fn tainted_by(commands: &[Command], assume_id: &str) -> HashSet<String> {
+fn tainted_by<'a>(
+    steps: impl Iterator<Item = (&'a String, &'a [ProofStep])>,
+    assume_id: &str,
+) -> HashSet<String> {
     let mut tainted: HashSet<String> = HashSet::from([assume_id.to_owned()]);
 
-    for command in commands {
-        let Command::Symbol(_, name, _, _, Some(proof)) = command else {
-            continue;
-        };
+    for (name, script) in steps {
         let mut mentioned = HashSet::new();
-        collect_proof(proof, &mut mentioned, &mut Scope::new());
+        collect_steps(script, &mut mentioned, &mut Scope::new());
         if mentioned.iter().any(|n| tainted.contains(n)) {
             tainted.insert(name.clone());
         }
@@ -75,29 +85,27 @@ fn tainted_by(commands: &[Command], assume_id: &str) -> HashSet<String> {
 /// it tractable: step names are built in dozens of places (`unary_clause_to_prf`, the
 /// `disj_resolutionN*` chains, the `have` plumbing in `translate_subproof`), and they
 /// all funnel into `Term::TermId` here.
-fn thread(
-    commands: &mut Vec<Command>,
-    tainted: &HashSet<String>,
-    assume_id: &str,
-    hyp_type: &Term,
-) {
-    commands.retain(|c| !matches!(c, Command::Symbol(_, name, _, _, None) if name == assume_id));
+fn thread(commands: &mut Vec<Command>, hyp: &Hyp, hyp_type: &Term) {
+    commands
+        .retain(|c| !matches!(c, Command::Symbol(_, name, _, _, None) if name == hyp.assume_id));
 
     for command in commands.iter_mut() {
         let Command::Symbol(_, name, params, _, proof) = command else {
             continue;
         };
-        let carries_hyp = tainted.contains(name.as_str());
+        let carries_hyp = hyp.tainted.contains(name.as_str());
         if carries_hyp {
-            params.push(Param(HYP.to_owned(), hyp_type.clone()));
+            params.push(Param(hyp.name.to_owned(), hyp_type.clone()));
         }
         if let Some(proof) = proof {
-            rewrite_proof(proof, tainted, assume_id, &mut Scope::new());
+            rewrite_proof(proof, hyp, &mut Scope::new());
             if carries_hyp {
                 // A symbol's parameters are not introduced into the tactic context on
                 // their own -- the goal stays `Π hGoal, …` until the script assumes
                 // it (see `case_l` in core.lp, which opens with `assume a x l n`).
-                proof.0.insert(0, ProofStep::Assume(vec![HYP.to_owned()]));
+                proof
+                    .0
+                    .insert(0, ProofStep::Assume(vec![hyp.name.to_owned()]));
             }
         }
     }
@@ -115,14 +123,14 @@ type Scope = HashSet<String>;
 
 /// Rewrite the *uses*: the discharged assume becomes the bound hypothesis, and a
 /// tainted symbol becomes an application of it.
-fn rewrite_term(term: &mut Term, tainted: &HashSet<String>, assume_id: &str, scope: &Scope) {
+fn rewrite_term(term: &mut Term, hyp: &Hyp, scope: &Scope) {
     match term {
         Term::TermId(id) if scope.contains(id.as_str()) => {}
-        Term::TermId(id) if id == assume_id => *id = HYP.to_owned(),
-        Term::TermId(id) if tainted.contains(id.as_str()) => {
+        Term::TermId(id) if id == hyp.assume_id => *id = hyp.name.to_owned(),
+        Term::TermId(id) if hyp.tainted.contains(id.as_str()) => {
             *term = Term::Terms(vec![
                 Term::TermId(std::mem::take(id)),
-                Term::TermId(HYP.to_owned()),
+                Term::TermId(hyp.name.to_owned()),
             ]);
         }
         Term::TermId(_)
@@ -133,17 +141,16 @@ fn rewrite_term(term: &mut Term, tainted: &HashSet<String>, assume_id: &str, sco
         | Term::Pos(_)
         | Term::Underscore => {}
         Term::Terms(ts) | Term::Function(ts) => {
-            ts.iter_mut()
-                .for_each(|t| rewrite_term(t, tainted, assume_id, scope));
+            ts.iter_mut().for_each(|t| rewrite_term(t, hyp, scope));
         }
-        Term::Alethe(t) => rewrite_lterm(t, tainted, assume_id, scope),
+        Term::Alethe(t) => rewrite_lterm(t, hyp, scope),
     }
 }
 
 /// A step's own type mentions no proof symbol, but a clause built by a rule handler
 /// can carry one inside `π̇ₗ`/`disj` arguments, so the Alethe layer is walked too.
-fn rewrite_lterm(term: &mut LTerm, tainted: &HashSet<String>, assume_id: &str, scope: &Scope) {
-    let go = |t: &mut Term| rewrite_term(t, tainted, assume_id, scope);
+fn rewrite_lterm(term: &mut LTerm, hyp: &Hyp, scope: &Scope) {
+    let go = |t: &mut Term| rewrite_term(t, hyp, scope);
     match term {
         LTerm::True | LTerm::False | LTerm::Neg(None) => {}
         LTerm::Neg(Some(t))
@@ -161,54 +168,42 @@ fn rewrite_lterm(term: &mut LTerm, tainted: &HashSet<String>, assume_id: &str, s
     }
 }
 
-fn rewrite_proof(proof: &mut Proof, tainted: &HashSet<String>, assume_id: &str, scope: &mut Scope) {
-    rewrite_steps(&mut proof.0, tainted, assume_id, scope);
+fn rewrite_proof(proof: &mut Proof, hyp: &Hyp, scope: &mut Scope) {
+    rewrite_steps(&mut proof.0, hyp, scope);
 }
 
 /// Steps are walked in order so a binding takes effect only from the step after it,
 /// which is where the shadowing starts. A nested block gets a copy of the scope: what
 /// it binds does not escape it.
-fn rewrite_steps(
-    steps: &mut [ProofStep],
-    tainted: &HashSet<String>,
-    assume_id: &str,
-    scope: &mut Scope,
-) {
+fn rewrite_steps(steps: &mut [ProofStep], hyp: &Hyp, scope: &mut Scope) {
     for step in steps {
         match step {
             ProofStep::Apply(t, sp) | ProofStep::Refine(t, sp) => {
-                rewrite_term(t, tainted, assume_id, scope);
-                rewrite_subproofs(sp, tainted, assume_id, scope);
+                rewrite_term(t, hyp, scope);
+                rewrite_subproofs(sp, hyp, scope);
             }
             ProofStep::Rewrite(_, _, t, args, sp) => {
-                rewrite_term(t, tainted, assume_id, scope);
-                args.iter_mut()
-                    .for_each(|a| rewrite_term(a, tainted, assume_id, scope));
-                rewrite_subproofs(sp, tainted, assume_id, scope);
+                rewrite_term(t, hyp, scope);
+                args.iter_mut().for_each(|a| rewrite_term(a, hyp, scope));
+                rewrite_subproofs(sp, hyp, scope);
             }
             ProofStep::Have(name, t, steps) => {
-                rewrite_term(t, tainted, assume_id, scope);
-                rewrite_steps(steps, tainted, assume_id, &mut scope.clone());
+                rewrite_term(t, hyp, scope);
+                rewrite_steps(steps, hyp, &mut scope.clone());
                 scope.insert(name.clone());
             }
             ProofStep::Try(inner) => {
-                rewrite_steps(
-                    std::slice::from_mut(inner.as_mut()),
-                    tainted,
-                    assume_id,
-                    scope,
-                );
+                rewrite_steps(std::slice::from_mut(inner.as_mut()), hyp, scope);
             }
             ProofStep::Change(t) | ProofStep::Eval(t) => {
-                rewrite_term(t, tainted, assume_id, scope);
+                rewrite_term(t, hyp, scope);
             }
             ProofStep::Set(name, t) => {
-                rewrite_term(t, tainted, assume_id, scope);
+                rewrite_term(t, hyp, scope);
                 scope.insert(name.clone());
             }
             ProofStep::Varmap(name, ts) => {
-                ts.iter_mut()
-                    .for_each(|t| rewrite_term(t, tainted, assume_id, scope));
+                ts.iter_mut().for_each(|t| rewrite_term(t, hyp, scope));
                 scope.insert(name.clone());
             }
             ProofStep::Assume(names) => scope.extend(names.iter().cloned()),
@@ -221,16 +216,11 @@ fn rewrite_steps(
     }
 }
 
-fn rewrite_subproofs(
-    sp: &mut SubProofs,
-    tainted: &HashSet<String>,
-    assume_id: &str,
-    scope: &Scope,
-) {
+fn rewrite_subproofs(sp: &mut SubProofs, hyp: &Hyp, scope: &Scope) {
     if let SubProofs(Some(proofs)) = sp {
         proofs
             .iter_mut()
-            .for_each(|p| rewrite_proof(p, tainted, assume_id, &mut scope.clone()));
+            .for_each(|p| rewrite_proof(p, hyp, &mut scope.clone()));
     }
 }
 
@@ -349,12 +339,20 @@ pub fn discharge(commands: &mut Vec<Command>, proof: &ProofElaborated, ctx: &mut
     // `π̇ (A ⸬ □)`, the type the assume axiom had.
     let hyp_type = term::clauses(vec![ctx.name(&assume_term)]);
 
-    let tainted = tainted_by(commands, &assume_id);
-    thread(commands, &tainted, &assume_id, &hyp_type);
+    let scripts = commands.iter().filter_map(|c| match c {
+        Command::Symbol(_, name, _, _, Some(proof)) => Some((name, proof.0.as_slice())),
+        _ => None,
+    });
+    let hyp = Hyp {
+        assume_id: &assume_id,
+        name: HYP,
+        tainted: tainted_by(scripts, &assume_id),
+    };
+    thread(commands, &hyp, &hyp_type);
 
     // `refutation` is `π̇ □`, which is `π ⊥`; `clᵢ₁'` lifts the bound hypothesis back
     // into the one-literal clause the steps expect.
-    let refutation_applied = if tainted.contains(&refutation) {
+    let refutation_applied = if hyp.tainted.contains(&refutation) {
         Term::Terms(vec![
             Term::from(refutation),
             Term::Terms(vec![Term::from("clᵢ₁'"), Term::from(HYP)]),
@@ -393,4 +391,47 @@ pub fn discharge(commands: &mut Vec<Command>, proof: &ProofElaborated, ctx: &mut
     ));
 
     true
+}
+
+/// Discharge the assumptions of a subproof. `steps` are its `have`s, assumptions
+/// included, and `closing` is the script of its closing step, which binds them.
+///
+/// An assumption only holds inside the subproof, but its steps become symbols of the
+/// file. So the assumption is no step: the steps that depend on it are proofs of
+/// `π̇ (φ ⸬ □) → …`, and are applied to it where they are used.
+pub fn discharge_local(
+    steps: &mut Vec<ProofStep>,
+    closing: &mut [ProofStep],
+    assume_ids: &[String],
+) {
+    // The last one first: the arguments are then in the order of the assumptions.
+    for assume_id in assume_ids.iter().rev() {
+        let is_assume = |s: &ProofStep| matches!(s, ProofStep::Have(id, ..) if id == assume_id);
+        let Some(i) = steps.iter().position(is_assume) else {
+            continue;
+        };
+        let ProofStep::Have(_, hyp_type, _) = steps.remove(i) else {
+            unreachable!()
+        };
+        let scripts = steps.iter().filter_map(|s| match s {
+            ProofStep::Have(id, _, script) => Some((id, script.as_slice())),
+            _ => None,
+        });
+        let hyp = Hyp {
+            assume_id,
+            name: assume_id,
+            tainted: tainted_by(scripts, assume_id),
+        };
+        for step in steps.iter_mut() {
+            let ProofStep::Have(id, ty, script) = step else {
+                continue;
+            };
+            rewrite_steps(script, &hyp, &mut Scope::new());
+            if hyp.tainted.contains(id.as_str()) {
+                *ty = Term::Function(vec![hyp_type.clone(), ty.clone()]);
+                script.insert(0, ProofStep::Assume(vec![assume_id.clone()]));
+            }
+        }
+        rewrite_steps(closing, &hyp, &mut Scope::new());
+    }
 }

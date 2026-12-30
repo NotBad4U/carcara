@@ -115,6 +115,15 @@ constant symbol nnpp_eq p : π ((¬ ¬ p) = p);
 // τ o ↪ Prop
 constant symbol prop_ext [p: Prop] [q: Prop]: π (p ⇔ q) → π (p = q);
 
+// Discharges an assumption of a subproof: `φ ⊢ ψ` gives the clause `¬ φ, ψ`
+opaque symbol subproof_discharge [φ ψ] : (π̇ (φ ⸬ □) → π̇ ψ) → π̇ ((¬ φ) ⸬ ψ) ≔
+begin
+  assume φ ψ H;
+  apply ∨ₑ (em φ)
+  { assume Hφ; apply ∨ᵢ₂; refine H (clᵢ₁' Hφ) }
+  { assume Hnφ; apply ∨ᵢ₁; refine Hnφ }
+end;
+
 opaque symbol ⟺_ext [p: Prop] [q: Prop]:  π (p = q) → π (p ⇔ q) ≔
 begin
   assume p q Heq;  rewrite Heq; apply Stdlib.Prop.⇔_refl
